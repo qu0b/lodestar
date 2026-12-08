@@ -24,8 +24,19 @@ export class IndexedValidatorPqRegistrations {
     }
   }
 
-  hasPqPubkey(pqPubkeyHex: RootHex): boolean {
-    return this.pqPubkeyCounts.has(pqPubkeyHex);
+  hasPqPubkeyForOtherValidator(pqPubkeyHex: RootHex, validatorIndex: ValidatorIndex): boolean {
+    const count = this.pqPubkeyCounts.get(pqPubkeyHex);
+    if (count === undefined || count === 0) {
+      return false;
+    }
+    const existingIndex = this.indexByValidatorIndex.get(validatorIndex);
+    if (existingIndex === undefined) {
+      return true;
+    }
+    const existingPqPubkeyHex = toRootHex(
+      this.state.validatorPqRegistrations.getReadonly(existingIndex).pqData.subarray(0, 32)
+    );
+    return existingPqPubkeyHex === pqPubkeyHex ? count > 1 : true;
   }
 
   upsert(validatorIndex: ValidatorIndex, pqData: Uint8Array, pqPubkeyHex: RootHex): void {
@@ -88,7 +99,7 @@ export function processValidatorPqRegistrationRequest(
   const pqPubkey = request.pqData.subarray(0, 32);
   if (indexedRegistrations !== undefined) {
     const pqPubkeyHex = toRootHex(pqPubkey);
-    if (indexedRegistrations.hasPqPubkey(pqPubkeyHex)) {
+    if (indexedRegistrations.hasPqPubkeyForOtherValidator(pqPubkeyHex, validatorIndex)) {
       return;
     }
     indexedRegistrations.upsert(validatorIndex, request.pqData, pqPubkeyHex);
@@ -99,11 +110,14 @@ export function processValidatorPqRegistrationRequest(
   let existingIndex = -1;
   for (let i = 0; i < registrations.length; i++) {
     const registration = registrations.getReadonly(i);
+    if (registration.validatorIndex === validatorIndex) {
+      if (existingIndex === -1) {
+        existingIndex = i;
+      }
+      continue;
+    }
     if (byteArrayEquals(registration.pqData.subarray(0, 32), pqPubkey)) {
       return;
-    }
-    if (existingIndex === -1 && registration.validatorIndex === validatorIndex) {
-      existingIndex = i;
     }
   }
 

@@ -66,8 +66,17 @@ pub fn IndexedValidatorPqRegistrations(comptime fork: ForkSeq) type {
             self.index_by_validator.deinit(self.allocator);
         }
 
-        pub fn hasPqPubkey(self: *const Self, pq_pubkey: [32]u8) bool {
-            return self.pq_pubkey_counts.containsContext(pq_pubkey, self.context);
+        pub fn hasPqPubkeyForOtherValidator(self: *const Self, pq_pubkey: [32]u8, validator_index: u64) !bool {
+            const count = self.pq_pubkey_counts.getContext(pq_pubkey, self.context) orelse return false;
+            if (count == 0) return false;
+            const existing_index = self.index_by_validator.get(validator_index) orelse return true;
+            var registrations = try self.state.inner.getReadonly("validator_pq_registrations");
+            var existing: ForkTypes(fork).ValidatorPQRegistration.Type = undefined;
+            try registrations.getValue(undefined, existing_index, &existing);
+            if (std.mem.eql(u8, existing.pq_data[0..32], &pq_pubkey)) {
+                return count > 1;
+            }
+            return true;
         }
 
         pub fn upsert(self: *Self, validator_index: u64, pq_data: [64]u8) !void {
@@ -147,7 +156,7 @@ pub fn processValidatorPqRegistrationRequestWithIndex(
 
     const pq_pubkey: [32]u8 = request.pq_data[0..32].*;
     if (indexed) |cache| {
-        if (cache.hasPqPubkey(pq_pubkey)) return;
+        if (try cache.hasPqPubkeyForOtherValidator(pq_pubkey, validator_index)) return;
         try cache.upsert(validator_index, request.pq_data);
         return;
     }
@@ -159,10 +168,13 @@ pub fn processValidatorPqRegistrationRequestWithIndex(
     var it = registrations.iteratorReadonly(0);
     for (0..len) |index| {
         const reg = try it.nextValue();
-        if (std.mem.eql(u8, reg.pq_data[0..32], &pq_pubkey)) return;
-        if (existing_index == null and reg.validator_index == validator_index) {
-            existing_index = index;
+        if (reg.validator_index == validator_index) {
+            if (existing_index == null) {
+                existing_index = index;
+            }
+            continue;
         }
+        if (std.mem.eql(u8, reg.pq_data[0..32], &pq_pubkey)) return;
     }
 
     if (existing_index) |index| {

@@ -148,6 +148,37 @@ describe("Heze EIP-8483 PQ registration requests", () => {
     expect(state.validatorPqRegistrations.getReadonly(1).pqData).toEqual(pqA);
   });
 
+  it("allows a validator to update the second half of its PQ data with the same prefix (PR-5956)", () => {
+    const state = buildHezeState();
+    const v0 = state.validators.getReadonly(0);
+    const pqInitial = new Uint8Array(64).fill(0x22);
+    const pqUpdated = new Uint8Array(64);
+    pqUpdated.set(pqInitial.subarray(0, 32), 0);
+    pqUpdated.fill(0x33, 32);
+
+    // Indexed path (applyParentExecutionPayload)
+    const requests = ssz.heze.ExecutionRequests.defaultValue();
+    requests.validatorPqRegistrations.push(
+      {sourceAddress: v0.withdrawalCredentials.subarray(12), validatorPubkey: v0.pubkey, pqData: pqInitial},
+      {sourceAddress: v0.withdrawalCredentials.subarray(12), validatorPubkey: v0.pubkey, pqData: pqUpdated}
+    );
+    applyParentExecutionPayload(state, requests);
+    expect(state.validatorPqRegistrations.length).toBe(1);
+    expect(state.validatorPqRegistrations.getReadonly(0).pqData).toEqual(pqUpdated);
+
+    // Unindexed path (standalone processValidatorPqRegistrationRequest)
+    const pqUpdated2 = new Uint8Array(64);
+    pqUpdated2.set(pqInitial.subarray(0, 32), 0);
+    pqUpdated2.fill(0x44, 32);
+    processValidatorPqRegistrationRequest(state, {
+      sourceAddress: v0.withdrawalCredentials.subarray(12),
+      validatorPubkey: v0.pubkey,
+      pqData: pqUpdated2,
+    });
+    expect(state.validatorPqRegistrations.length).toBe(1);
+    expect(state.validatorPqRegistrations.getReadonly(0).pqData).toEqual(pqUpdated2);
+  });
+
   it("removes validator PQ registration on initiateValidatorExit preserving order", () => {
     const state = buildHezeState();
     const v0 = state.validators.getReadonly(0);

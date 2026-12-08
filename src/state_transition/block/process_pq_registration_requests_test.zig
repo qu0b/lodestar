@@ -166,6 +166,36 @@ test "Heze registers, overwrites, and removes validator and builder PQ registrat
     try val_regs_after.getValue(undefined, 0, &vr0);
     try std.testing.expectEqualSlices(u8, &pq_c, &vr0.pq_data);
 
+    // PR-5956: validator can update second 32 bytes while keeping same first 32 bytes (unindexed)
+    var pq_c_updated: [64]u8 = pq_c;
+    @memset(pq_c_updated[32..64], 0xee);
+    const val_req_same_prefix: ct.heze.ValidatorPQRegistrationRequest.Type = .{
+        .source_address = addr1,
+        .validator_pubkey = pk1,
+        .pq_data = pq_c_updated,
+    };
+    try processValidatorPqRegistrationRequest(.heze, std.testing.io, cache, state, &val_req_same_prefix);
+    val_regs_after = try state.inner.getReadonly("validator_pq_registrations");
+    try std.testing.expectEqual(@as(usize, 1), try val_regs_after.length());
+    try val_regs_after.getValue(undefined, 0, &vr0);
+    try std.testing.expectEqualSlices(u8, &pq_c_updated, &vr0.pq_data);
+
+    // PR-5956: same-prefix second-half update also works via indexed applyParentExecutionPayload
+    var pq_c_updated2: [64]u8 = pq_c;
+    @memset(pq_c_updated2[32..64], 0xff);
+    var reqs_pr5956 = ct.heze.ExecutionRequests.default_value;
+    defer ct.heze.ExecutionRequests.deinit(allocator, &reqs_pr5956);
+    try reqs_pr5956.validator_pq_registrations.append(allocator, .{
+        .source_address = addr1,
+        .validator_pubkey = pk1,
+        .pq_data = pq_c_updated2,
+    });
+    try applyParentExecutionPayload(.heze, allocator, std.testing.io, &config, cache, state, &reqs_pr5956, null);
+    val_regs_after = try state.inner.getReadonly("validator_pq_registrations");
+    try std.testing.expectEqual(@as(usize, 1), try val_regs_after.length());
+    try val_regs_after.getValue(undefined, 0, &vr0);
+    try std.testing.expectEqualSlices(u8, &pq_c_updated2, &vr0.pq_data);
+
     const bld_req: ct.heze.BuilderPQRegistrationRequest.Type = .{
         .source_address = b1.execution_address,
         .builder_pubkey = b1.pubkey,
